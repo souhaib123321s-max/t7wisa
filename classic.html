@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ar"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+@font-face{font-family:Cairo;font-weight:600;src:url(cairo-arabic-600-normal.woff2);unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:Cairo;font-weight:600;src:url(cairo-latin-600-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:Cairo;font-weight:900;src:url(cairo-arabic-900-normal.woff2);unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
+@font-face{font-family:Cairo;font-weight:900;src:url(cairo-latin-900-normal.woff2);unicode-range:U+0000-00FF,U+2000-206F}
+html,body{margin:0;height:100%}@media (max-height:520px){#app{max-width:620px;gap:4px;padding-block:4px}#pad button{height:52px}h1{font-size:1.6rem}#over{gap:6px}}
+#wheel{width:150px;height:150px;border-radius:50%;background:rgba(20,26,48,.35);touch-action:none;cursor:grab}
+#wheel svg{width:100%;height:100%;display:block;pointer-events:none}
+#pad{align-items:center;justify-content:space-between}
+#wheel{width:110px;height:110px;flex:none}
+#pad #n{max-width:200px}
+</style>
+<title>سباق الليل</title>
+<meta name="claude:search" content="لعبة سباق سيارات ليلية تُلعب باللمس أو بلوحة المفاتيح. يتفادى اللاعب السيارات ويجمع الوقود وتزيد السرعة مع الوقت. Arcade car racing dodging game.">
+<meta name="claude:viewport-fit-sides" content="cover">
+
+<style>
+/* layout: HUD, road canvas fills the screen, two large steering buttons */
+:root{--bg:#101426;--road:#262b3f;--line:#e8ecff;--accent:#ffd23f;--danger:#ff5468;--fg:#f4f6ff;color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:Cairo,Tahoma,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#app{height:100%;max-width:460px;margin:auto;display:flex;flex-direction:column;gap:8px;padding-block:8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));box-sizing:border-box;direction:rtl}
+#hud{display:flex;justify-content:space-between;font-weight:900;font-variant-numeric:tabular-nums}
+#hud b{color:var(--accent)}
+#stage{flex:1;min-height:0;position:relative;direction:ltr}
+canvas{width:100%;height:100%;display:block;border-radius:12px;touch-action:none}
+#over{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(16,20,38,.82);text-align:center;padding:16px;direction:rtl;border-radius:12px}
+h1{margin:0;font-size:2.4rem;color:var(--accent)}
+p{margin:0}
+button{font:900 1.2rem Cairo,Tahoma,sans-serif;border:0;border-radius:14px;cursor:pointer;touch-action:none}
+#start{background:var(--accent);color:var(--bg);padding:10px 36px}
+#pad{display:flex;gap:10px;direction:ltr}
+#pad button{flex:1;height:68px;background:var(--road);color:var(--fg);font-size:1.8rem}
+#snd{background:none;color:var(--fg);padding:0}
+#pad #n{background:#1d6fd6;font-size:1.3rem}
+#pad button.on,#pad #n.on{background:var(--accent);color:var(--bg)}
+button:focus-visible{outline:3px solid var(--line)}
+</style>
+<div id="app">
+ <div id="hud"><span>المركز <b id="sc">4/4</b></span><span>السرعة <b id="sp">0</b></span><span>باقي <b id="di">800</b>م</span><button id="snd" aria-pressed="true" aria-label="الصوت">🔊</button></div>
+ <div id="stage"><canvas id="c"></canvas>
+  <div id="over"><h1 id="t">سباق الليل</h1><p id="m">سابق ٣ منافسين إلى خط النهاية. اجمع الوقود، واضغط نيترو لتنطلق.</p><button id="start">ابدأ السباق</button></div>
+ </div>
+ <div id="pad"><div id="wheel" role="slider" aria-label="المقود"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="#171a26" stroke-width="12"/><circle cx="50" cy="50" r="49" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1.5"/><circle cx="50" cy="50" r="37" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/><path d="M13 47Q50 36 87 47L86 57Q64 56 58 64L56 87H44L42 64Q36 56 14 57Z" fill="#3a4160"/><circle cx="50" cy="53" r="11" fill="#171a26" stroke="#ffd23f" stroke-width="2"/><rect x="46" y="1.5" width="8" height="11" rx="2" fill="#ffd23f"/></svg></div><button id="n">نيترو</button></div>
+</div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d');
+let W,H,cw,ch,state='idle',px,score,fuel,speed,items,spawn,scroll,last,best=0,left=false,right=false,drag=null,nitroOn=false,nitro,dist,time,safe,rivals,ac,osc,vol,muted=false;
+const GOAL=24000,MPX=30;
+try{best=+localStorage.getItem('bestTime')||0}catch(e){}
+function size(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;x.setTransform(d,0,0,d,0,0);cw=Math.min(W*.14,52);ch=cw*1.8}
+new ResizeObserver(()=>{const o=W;size();px=o?px*W/o:W/2;draw()}).observe(cv);
+function reset(){px=W/2;score=0;fuel=100;speed=240;items=[];spawn=.6;scroll=0;nitro=50;dist=0;time=0;safe=0;
+rivals=[{l:0,d:120,v:435,col:'#ff5468',name:'الأحمر'},{l:1,d:260,v:460,col:'#4ade80',name:'الأخضر'},{l:3,d:400,v:482,col:'#b06bff',name:'البنفسجي'}].map(r=>({...r,x:r.l,t:1+Math.random()*2}))}
+const rank=()=>1+rivals.filter(r=>r.d>dist).length;
+function sound(){if(!ac){const A=window.AudioContext||window.webkitAudioContext;if(!A)return;ac=new A();osc=ac.createOscillator();osc.type='sawtooth';const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=500;vol=ac.createGain();vol.gain.value=0;osc.connect(f).connect(vol).connect(ac.destination);osc.start()}ac.resume()}
+function hum(){if(!vol)return;const on=state==='run'&&!muted&&!document.hidden;vol.gain.setTargetAtTime(on?(nitroOn&&nitro>0?.11:.06):0,ac.currentTime,.05);osc.frequency.setTargetAtTime(45+speed*.17,ac.currentTime,.08)}
+function beep(f,d){if(!ac||muted)return;const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=f;g.gain.setValueAtTime(.12,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+const lane=i=>W*.08+(W*.84)/4*(i+.5);
+function car(cx,cy,col,me){x.fillStyle='#05060c';for(const s of[-1,1])for(const o of[-.28,.3])x.fillRect(cx+s*cw*.48-cw*.09,cy+o*ch-ch*.1,cw*.18,ch*.2);
+x.fillStyle=col;x.beginPath();x.roundRect(cx-cw/2,cy-ch/2,cw,ch,cw*.3);x.fill();
+x.fillStyle='#101426';x.beginPath();x.roundRect(cx-cw*.34,cy-ch*(me?.2:.05),cw*.68,ch*.24,5);x.fill();
+x.fillStyle=me?'#fff':'#ff2d2d';for(const s of[-1,1])x.fillRect(cx+s*cw*.27-cw*.09,cy+(me?-ch/2+2:-ch/2+3),cw*.18,4)}
+function draw(){if(!W)return;x.fillStyle='#14321f';x.fillRect(0,0,W,H);x.fillStyle='#262b3f';x.fillRect(W*.08,0,W*.84,H);
+for(let y=(scroll%40)-40;y<H;y+=40){x.fillStyle='#ff5468';x.fillRect(W*.08-6,y,6,20);x.fillRect(W*.92,y,6,20);x.fillStyle='#e8ecff';x.fillRect(W*.08-6,y+20,6,20);x.fillRect(W*.92,y+20,6,20)}
+x.fillStyle='rgba(232,236,255,.55)';for(let i=1;i<4;i++)for(let y=(scroll%70)-70;y<H;y+=70)x.fillRect(W*.08+W*.21*i-2,y,4,36);
+if(!items)return;
+for(const o of items){const cx=lane(o.l);if(o.fuel){x.fillStyle='#ffd23f';x.beginPath();x.arc(cx,o.y,cw*.38,0,7);x.fill();x.fillStyle='#101426';x.font=`900 ${cw*.4}px Cairo,sans-serif`;x.textAlign='center';x.textBaseline='middle';x.fillText('⛽',cx,o.y)}else car(cx,o.y,o.col)}
+const py=H-ch*.75,fy=py-(GOAL-dist);
+if(fy>-30){const s=W*.84/12;for(let i=0;i<12;i++)for(let j=0;j<2;j++){x.fillStyle=(i+j)%2?'#fff':'#000';x.fillRect(W*.08+s*i,fy+s*j,s+1,s)}}
+for(const r of rivals||[]){const ry=py-(r.d-dist);if(ry>-ch&&ry<H+ch)car(lane(r.x),ry,r.col,true)}
+if(nitroOn&&nitro>0&&state==='run'){x.fillStyle='#ff9f43';for(const k of[-1,1]){x.beginPath();x.moveTo(px+k*cw*.3-6,py+ch/2);x.lineTo(px+k*cw*.3+6,py+ch/2);x.lineTo(px+k*cw*.3,py+ch/2+18+Math.random()*14);x.fill()}}
+if(!(safe>0&&(safe*10|0)%2))car(px,py,'#35d0ff',true);
+x.fillStyle='#05060c';x.fillRect(W*.2,24,W*.6,8);x.fillStyle='#35d0ff';x.fillRect(W*.2,24,W*.6*(nitro||0)/100,8);
+x.fillStyle='#05060c';x.fillRect(W*.2,10,W*.6,10);x.fillStyle=fuel>25?'#ffd23f':'#ff5468';x.fillRect(W*.2,10,W*.6*fuel/100,10)}
+function end(title,msg,won){state='over';hum();if(won&&(!best||time<best)){best=time;try{localStorage.setItem('bestTime',best)}catch(e){}}
+$('t').textContent=title;$('m').textContent=msg+(best?' أفضل وقت فوز: '+best.toFixed(1)+' ث':'');$('start').textContent='سباق جديد';$('over').hidden=false}
+function loop(t){if(state!=='run')return;const dt=Math.max(0,Math.min((t-last)/1000,.05));last=t;time+=dt;safe-=dt;
+const boost=nitroOn&&nitro>0;nitro=Math.max(0,Math.min(100,nitro+(boost?-40:5)*dt));
+const top=boost?780:520;speed+=Math.max(-500*dt,Math.min((boost?600:90)*dt,top-speed));
+scroll+=speed*dt;dist+=speed*dt;fuel-=4*dt;
+if(drag===null||wId!==null)px+=Math.max(-1,Math.min(1,(right?1:0)-(left?1:0)+wheel))*W*.95*dt;else px+=(drag-px)*Math.min(1,dt*14);
+px=Math.max(W*.08+cw/2,Math.min(W*.92-cw/2,px));
+const py=H-ch*.75;
+for(const r of rivals){r.d+=r.v*dt;r.t-=dt;if(r.t<=0){r.l=Math.max(0,Math.min(3,r.l+(Math.random()<.5?-1:1)));r.t=1.5+Math.random()*2.5}r.x+=(r.l-r.x)*Math.min(1,dt*3);
+if(safe<=0&&Math.abs(lane(r.x)-px)<cw*.9&&Math.abs(r.d-dist)<ch*.9){speed*=.7;safe=.8;px+=px<lane(r.x)?-cw*.6:cw*.6;beep(160,.15)}}
+spawn-=dt;if(spawn<=0){const l=Math.random()*4|0,f=Math.random()<.22;items.push({l,y:-ch,fuel:f,col:'#ff9f43'});spawn=Math.max(.45,(ch*3)/speed)}
+for(let i=items.length-1;i>=0;i--){const o=items[i];o.y+=speed*(o.fuel?1:.8)*dt;
+if(Math.abs(lane(o.l)-px)<cw*.85&&Math.abs(o.y-py)<(o.fuel?ch*.65:ch*.88)){
+if(o.fuel){fuel=Math.min(100,fuel+25);nitro=Math.min(100,nitro+30);items.splice(i,1);beep(880,.12);continue}
+if(safe<=0){speed=150;fuel-=10;safe=1.2;items.splice(i,1);beep(90,.35);continue}}
+if(o.y>H+ch)items.splice(i,1)}
+$('sc').textContent=rank()+'/4';$('sp').textContent=Math.round(speed/2);$('di').textContent=Math.max(0,Math.ceil((GOAL-dist)/MPX));
+hum();draw();
+if(dist>=GOAL){const p=rank();if(p===1)beep(1200,.5);return end(p===1?'🏆 أنت البطل!':'المركز '+p,'وقتك: '+time.toFixed(1)+' ث.',p===1)}
+if(fuel<=0)return end('نفد الوقود','لم تصل إلى خط النهاية.');requestAnimationFrame(loop)}
+function start(){if(state==='run')return;wFree();size();reset();sound();state='run';drag=null;$('over').hidden=true;last=performance.now();requestAnimationFrame(loop)}
+$('start').onclick=start;
+/* steering wheel: turn it with a finger, it springs back on release */
+let wheel=0,wDeg=0,wId=null,wLast=0;
+const wEl=document.getElementById('wheel'),wAng=e=>{const r=wEl.getBoundingClientRect();return Math.atan2(e.clientY-r.top-r.height/2,e.clientX-r.left-r.width/2)*180/Math.PI};
+function wSet(d){wDeg=Math.max(-130,Math.min(130,d));wheel=Math.max(-1,Math.min(1,wDeg/90));wEl.firstElementChild.style.transform=`rotate(${wDeg}deg)`}
+function wFree(){wId=null;wSet(0)}
+wEl.onpointerdown=e=>{e.preventDefault();wId=e.pointerId;wLast=wAng(e);wEl.setPointerCapture(e.pointerId)};
+wEl.onpointermove=e=>{if(e.pointerId!==wId)return;const a=wAng(e);let d=a-wLast;d=((d+540)%360)-180;wLast=a;wSet(wDeg+d)};
+wEl.onpointerup=wEl.onpointercancel=e=>{if(e.pointerId===wId)wFree()};
+wEl.oncontextmenu=e=>e.preventDefault();
+for(const[id,set]of[['n',v=>nitroOn=v]]){const b=$(id),f=v=>e=>{e.preventDefault();if(id!=='n')drag=null;set(v);b.classList.toggle('on',v)};
+b.onpointerdown=f(true);b.onpointerup=b.onpointercancel=b.onpointerleave=f(false);b.oncontextmenu=e=>e.preventDefault()}
+const at=e=>e.clientX-cv.getBoundingClientRect().left;
+cv.onpointerdown=e=>{drag=at(e);cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(drag!==null)drag=at(e)};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){left=true;drag=null}if(e.key==='ArrowRight'){right=true;drag=null}if(e.key===' '||e.key==='ArrowUp'){e.preventDefault();nitroOn=true}if(e.key==='Enter'&&document.activeElement!==$('start'))start()});
+addEventListener('keyup',e=>{if(e.key==='ArrowLeft')left=false;if(e.key==='ArrowRight')right=false;if(e.key===' '||e.key==='ArrowUp')nitroOn=false});
+$('snd').onclick=()=>{muted=!muted;$('snd').textContent=muted?'🔇':'🔊';$('snd').setAttribute('aria-pressed',!muted);hum()};
+document.addEventListener('visibilitychange',()=>{last=performance.now();hum()});
+size();reset();draw();
+</script>
